@@ -1,0 +1,241 @@
+// Database Schema for AI-Powered Diet & Recipe Recommendation System
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// User Management
+model User {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  password  String?
+  name      String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relationships
+  profile           UserProfile?
+  recipeRatings     RecipeRating[]
+  dailyCheckins     DailyCheckin[]
+  dailyRecommendations DailyRecommendation[]
+  shoppingLists     ShoppingList[]
+  fridgeItems       FridgeItem[]
+  userEmbedding     UserEmbedding?
+
+  @@map("users")
+}
+
+model UserProfile {
+  id                String   @id @default(cuid())
+  userId            String   @unique
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  // Physical Information
+  age               Int?
+  currentWeight     Float?
+  targetWeight      Float?
+  height            Float?   // in cm
+  gender            String?  // "male", "female", "other"
+
+  // Dietary Preferences
+  ethnicity         String?  // e.g., "Indian", "Chinese", "Mediterranean"
+  cuisinePreferences String[] // ["Italian", "Mexican", "Thai"]
+  dietaryRestrictions String[] // ["vegetarian", "vegan", "gluten-free"]
+  allergies         String[] // ["peanuts", "shellfish", "dairy"]
+
+  // Cooking Preferences
+  cookingSkillLevel String?  // "beginner", "intermediate", "advanced"
+  maxCookingTime    Int?     // minutes
+  preferredMealTypes String[] // ["breakfast", "lunch", "dinner", "snack"]
+
+  // Health Goals
+  calorieTarget     Int?
+  proteinTarget     Int?     // grams
+  carbTarget        Int?     // grams
+  fatTarget         Int?     // grams
+  weightGoal        String?  // "lose", "maintain", "gain"
+
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@map("user_profiles")
+}
+
+// Recipe Management
+model Recipe {
+  id          String   @id @default(cuid())
+  name        String
+  description String?
+  ingredients Json     // Array of {name, amount, unit, category}
+  instructions Json    // Array of steps
+  prepTime    Int      // minutes
+  cookTime    Int      // minutes
+  difficulty  String   // "simple", "medium", "complex"
+  cuisineType String   // "Italian", "Mexican", etc.
+  mealType    String   // "breakfast", "lunch", "dinner", "snack"
+  calories    Int?
+  macros      Json?    // {protein, carbs, fat}
+  imageUrl    String?
+  isAIGenerated Boolean @default(false)
+  source      String?  // "curated", "ai-generated", "user-created"
+
+  // AI embeddings for similarity search
+  contentVector Float[] // vector(1536)
+  ingredientVector Float[] // vector(1536)
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  ratings     RecipeRating[]
+  dailyRecommendations DailyRecommendation[]
+
+  @@map("recipes")
+}
+
+model RecipeRating {
+  id          String   @id @default(cuid())
+  userId      String
+  recipeId    String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  recipe      Recipe   @relation(fields: [recipeId], references: [id], onDelete: Cascade)
+
+  rating      Int      // 1-5
+  feedbackText String? // Optional text feedback
+  likedIngredients String[] // Ingredients user liked
+  dislikedIngredients String[] // Ingredients user disliked
+  wouldCookAgain Boolean?
+
+  createdAt   DateTime @default(now())
+
+  @@unique([userId, recipeId])
+  @@map("recipe_ratings")
+}
+
+// Daily Interactions & Learning
+model DailyCheckin {
+  id            String   @id @default(cuid())
+  userId        String
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  date          DateTime // Check-in date
+  weight        Float?   // Daily weight tracking
+  adherenceScore Int?    // 1-10: How well they followed plan
+  mood          String?  // "great", "good", "okay", "poor"
+  notes         String?  // Free text notes
+
+  createdAt     DateTime @default(now())
+
+  @@unique([userId, date])
+  @@map("daily_checkins")
+}
+
+model DailyRecommendation {
+  id            String   @id @default(cuid())
+  userId        String
+  recipeId      String?
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  recipe        Recipe?  @relation(fields: [recipeId], references: [id])
+
+  date          DateTime // Date this recommendation was shown
+  shownAt       DateTime @default(now())
+  interactedAt  DateTime? // When user viewed/rated
+  feedbackScore Int?     // 1-5 rating after interaction
+  wasCooked     Boolean? // Did user actually cook this?
+
+  @@unique([userId, date])
+  @@map("daily_recommendations")
+}
+
+// Shopping & Inventory
+model ShoppingList {
+  id            String   @id @default(cuid())
+  userId        String
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  weekStartDate DateTime
+  items         Json     // [{ingredient, amount, unit, category, storeSection, estimatedCost}]
+  totalCost     Float?
+  storeSections Json?    // ["produce", "dairy", "meat", "pantry"]
+
+  generatedFromRecipeIds String[] // Which recipes this list is for
+
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@map("shopping_lists")
+}
+
+model FridgeItem {
+  id            String   @id @default(cuid())
+  userId        String
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  ingredientName String
+  quantity      String?  // e.g., "500g", "2 cups"
+  expiryDate    DateTime?
+  imageUrl      String?  // Photo of the ingredient
+  detectedAt    DateTime @default(now())
+  confidence    Float?   // AI confidence score (0-1)
+
+  @@map("fridge_items")
+}
+
+// AI/ML Data Models
+model UserEmbedding {
+  id            String   @id @default(cuid())
+  userId        String   @unique
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  // Preference vector from user behavior and profile
+  preferenceVector Float[] // vector(1536)
+
+  // Weighted preferences (learned over time)
+  cuisineWeights Json? // {"Italian": 0.8, "Mexican": 0.6}
+  ingredientWeights Json? // {"chicken": 0.9, "tofu": 0.7}
+
+  updatedAt     DateTime @updatedAt
+
+  @@map("user_embeddings")
+}
+
+model TrainingData {
+  id            String   @id @default(cuid())
+
+  // User interaction data for ML training
+  userId        String
+  recipeId      String
+  interactionType String // "view", "rate", "cook"
+  rating        Int?
+  timestamp     DateTime @default(now())
+
+  // Features
+  userProfile   Json     // Snapshot of user profile features
+  recipeFeatures Json    // Snapshot of recipe features
+
+  @@map("training_data")
+}
+
+// Analytics & Monitoring
+model AnalyticsEvent {
+  id            String   @id @default(cuid())
+  userId        String?
+  eventType     String   // "signup", "recipe_view", "daily_checkin", "shopping_list_generated"
+  metadata      Json?    // Event-specific data
+  timestamp     DateTime @default(now())
+
+  @@map("analytics_events")
+}
+
+model SystemConfig {
+  id            String   @id @default(cuid())
+  key           String   @unique
+  value         Json
+  description   String?
+  updatedAt     DateTime @updatedAt
+
+  @@map("system_config")
+}
